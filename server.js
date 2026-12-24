@@ -18,7 +18,7 @@ const app = express();
 const PORT = process.env.PORT || 10000;
 
 // Connexion directe à PostgreSQL
-const DATABASE_URL = "postgresql://copperbelt_user:C4UmWq8NpNcxEJO4bDlBpN1llDBMRnPU@dpg-dcmb9vp42hec73e198h0-a.oregon-postgres.render.com/copperbelt";
+const DATABASE_URL = "";
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
