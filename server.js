@@ -20,9 +20,7 @@ const OpenAI = require("openai");
 const app = express();
 
 const PORT = process.env.PORT || 10000;
-
 const MODEL = process.env.OPENAI_MODEL || "gpt-4.1-mini";
-
 const API_KEY = process.env.OPENAI_API_KEY;
 
 if (!API_KEY) {
@@ -32,19 +30,17 @@ if (!API_KEY) {
 
 const openai = new OpenAI({
     apiKey: API_KEY,
-    timeout: 45000,
+    timeout: 60000,
     maxRetries: 2
 });
 
 /* =========================================================
-   2. ORIGINES AUTORISÉES
+   2. CONFIGURATION CORS
 ========================================================= */
 
-// Dans Render, ajoute les adresses de ton site.
-// Exemple : https://monsite.com,https://www.monsite.com
-
 const allowedOrigins = (
-    process.env.ALLOWED_ORIGINS || ""
+    process.env.ALLOWED_ORIGINS ||
+    "https://copperbeltleadvision.netlify.app"
 )
 .split(",")
 .map(origin => origin.trim())
@@ -53,21 +49,23 @@ const allowedOrigins = (
 app.use(cors({
     origin: function (origin, callback) {
 
-        // Autoriser les appels sans origine, comme certains tests API.
         if (!origin) {
             return callback(null, true);
         }
 
-        if (
-            allowedOrigins.length === 0 ||
-            allowedOrigins.includes(origin)
-        ) {
+        if (allowedOrigins.includes(origin)) {
             return callback(null, true);
         }
 
-        return callback(null, false);
+        console.warn("Origine refusée par CORS :", origin);
+
+        return callback(
+            new Error("Origine non autorisée par CORS.")
+        );
     },
+
     methods: ["GET", "POST", "OPTIONS"],
+
     allowedHeaders: ["Content-Type"]
 }));
 
@@ -86,7 +84,9 @@ const chatLimiter = rateLimit({
     limit: 20,
     standardHeaders: "draft-8",
     legacyHeaders: false,
+
     message: {
+        success: false,
         error: "Trop de demandes. Veuillez patienter quelques minutes."
     }
 });
@@ -157,14 +157,11 @@ GESTION DES URGENCES :
 - En cas de danger immédiat, recommande de contacter
   les services d'urgence locaux ou une personne capable
   d'intervenir immédiatement.
-- En cas de problème médical grave, recommande une
-  assistance médicale urgente.
-- En cas de menace, violence ou danger physique,
-  conseille de se mettre en sécurité si possible.
-- Tu ne peux pas appeler les secours, envoyer une équipe
-  ou garantir une intervention.
-- Ne retarde jamais une demande de secours par une longue
-  conversation.
+- En cas de problème médical grave, recommande
+  une assistance médicale urgente.
+- En cas de menace ou de violence, conseille de se mettre
+  en sécurité si possible.
+- Tu ne peux pas appeler les secours ni garantir une intervention.
 `;
 
 /* =========================================================
@@ -177,7 +174,7 @@ app.get("/", (req, res) => {
         success: true,
         application: "Copperbelt Leadvision AI",
         status: "Backend opérationnel",
-        version: "1.0.0",
+        version: "1.1.0",
         model: MODEL
     });
 
@@ -240,13 +237,12 @@ app.post(
 
         try {
 
-            const message = typeof req.body.message === "string"
-                ? req.body.message.trim()
-                : "";
+            const message =
+                typeof req.body.message === "string"
+                    ? req.body.message.trim()
+                    : "";
 
             const history = cleanHistory(req.body.history);
-
-            /* Vérification du message */
 
             if (!message) {
 
@@ -266,8 +262,6 @@ app.post(
 
             }
 
-            /* Construction de la conversation */
-
             const input = [
                 ...history,
                 {
@@ -276,7 +270,7 @@ app.post(
                 }
             ];
 
-            /* Appel OpenAI */
+            console.log("Nouvelle demande reçue.");
 
             const response = await openai.responses.create({
 
@@ -301,7 +295,7 @@ app.post(
 
             }
 
-            /* Réponse envoyée au frontend */
+            console.log("Réponse OpenAI reçue avec succès.");
 
             return res.json({
 
@@ -315,17 +309,18 @@ app.post(
 
         } catch (error) {
 
-            console.error(
-                "ERREUR COPPERBELT AI :",
-                error.status || "",
-                error.message
-            );
+            console.error("--------------------------------");
+            console.error("ERREUR COPPERBELT AI");
+            console.error("Type :", error.name);
+            console.error("Statut :", error.status || "inconnu");
+            console.error("Message :", error.message);
+            console.error("--------------------------------");
 
             if (error.status === 401) {
 
                 return res.status(502).json({
                     success: false,
-                    error: "La configuration de la clé OpenAI est incorrecte."
+                    error: "Clé OpenAI invalide ou non autorisée."
                 });
 
             }
@@ -334,14 +329,35 @@ app.post(
 
                 return res.status(503).json({
                     success: false,
-                    error: "Le service IA est temporairement limité. Réessayez plus tard."
+                    error: "Limite ou quota OpenAI atteint. Vérifiez votre facturation et vos limites API."
+                });
+
+            }
+
+            if (error.status === 400) {
+
+                return res.status(400).json({
+                    success: false,
+                    error: "La requête envoyée à OpenAI est incorrecte."
+                });
+
+            }
+
+            if (
+                error.name === "APIConnectionTimeoutError" ||
+                error.name === "APIConnectionError"
+            ) {
+
+                return res.status(504).json({
+                    success: false,
+                    error: "Le serveur n'arrive pas à joindre OpenAI. Réessayez."
                 });
 
             }
 
             return res.status(500).json({
                 success: false,
-                error: "Le service IA est momentanément indisponible."
+                error: "Erreur interne : " + error.message
             });
 
         }
@@ -393,7 +409,7 @@ app.listen(PORT, "0.0.0.0", () => {
     console.log("Statut : serveur opérationnel");
     console.log("Port :", PORT);
     console.log("Modèle :", MODEL);
-    console.log("OpenAI : configuré");
+    console.log("OpenAI :", API_KEY ? "configuré" : "absent");
     console.log("----------------------------------------");
 
 });
